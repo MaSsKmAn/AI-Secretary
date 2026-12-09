@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Secretary</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ session.csrf }}">{% endmacro %}
+<header class="top">
+  <a class="brand" href="{{ url_for('dashboard') }}"><span aria-hidden="true">✳</span> AI Secretary</a>
+  <nav aria-label="Workspace"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#calendar">Calendar</a><a href="#drafts">Drafts</a></nav>
+  {% if connected %}
+  <form action="{{ url_for('disconnect') }}" method="post">{{ csrf() }}<button class="quiet">Disconnect</button></form>
+  {% endif %}
+</header>
+<main>
+  <section class="intro">
+    <div><p class="eyebrow">Personal workspace</p><h1>Your daily briefing</h1>
+    {% if account %}<p>{{ account }}</p>{% else %}<p>Connect Gmail and Google Calendar to review mail, plan tasks, and approve replies.</p>{% endif %}</div>
+    {% if not connected and configured %}
+    <form action="{{ url_for('connect') }}" method="post">{{ csrf() }}<button>Connect Google</button></form>
+    {% endif %}
+  </section>
+  {% for notice in get_flashed_messages() + errors %}<p class="notice" role="status">{{ notice }}</p>{% endfor %}
+  <section class="focus" aria-labelledby="focus-title">
+    <p class="eyebrow" id="focus-title">Recommended next task</p>
+    {% set pending = tasks | rejectattr('done') | list %}
+    {% if suggestions %}
+      {% set priority, label, mail = suggestions[0] %}
+      <h2>{{ label }}</h2><p>{{ mail.subject }}</p>
+      <form method="post" action="{{ url_for('add_task') }}">{{ csrf() }}
+        <input type="hidden" name="mail_id" value="{{ mail.id }}">
+        <input type="hidden" name="title" value="{{ label }} · {{ mail.subject }}">
+        <button>Add to my tasks</button>
+      </form>
+    {% elif pending %}
+      <h2>{{ pending[0].title }}</h2><a href="#tasks">View my tasks</a>
+    {% elif connected %}
+      <h2>Review your upcoming calendar events</h2><a href="#calendar">View calendar</a>
+    {% else %}
+      <h2>Connect your Google account</h2>
+      <p>{% if configured %}Once connected, inbox messages can surface here as suggested tasks.{% else %}Google OAuth setup is required before Gmail and Calendar can connect.{% endif %}</p>
+    {% endif %}
+  </section>
+  <div class="layout">
+    <section id="inbox" class="panel">
+      <div class="section-head"><h2>Inbox</h2>{% if connected %}<a href="{{ url_for('dashboard', q=query) }}#inbox">Refresh</a>{% endif %}</div>
+      {% if connected %}
+      <form class="inline" method="get" action="{{ url_for('dashboard') }}#inbox">
+        <input name="q" type="search" value="{{ query }}" placeholder="Search Gmail" aria-label="Search Gmail"><button class="quiet">Search</button>
+      </form>
+      {% endif %}
+      {% for mail in messages %}
+      <article class="item">
+        <p class="eyebrow">{{ mail.sender }}</p>
+        <h3>{{ mail.subject }}{% if 'UNREAD' in mail.labels %} <span class="unread" title="Unread" aria-label="Unread"></span>{% endif %}</h3>
+        <p>{{ mail.snippet }}</p>
+        <form action="{{ url_for('generate_draft', message_id=mail.id) }}" method="post">{{ csrf() }}<button class="quiet">Generate reply draft</button></form>
+      </article>
+      {% else %}<p class="empty">{{ "No messages in this view." if connected else "Connect Google to check your inbox." }}</p>{% endfor %}
+      {% if next_page %}<a class="more" href="{{ url_for('dashboard', q=query, page=next_page) }}#inbox">Older messages →</a>{% endif %}
+    </section>
+    <div class="side">
+      <section id="tasks" class="panel">
+        <div class="section-head"><h2>Tasks</h2><span>{{ pending | length }} open</span></div>
+        <form class="inline" action="{{ url_for('add_task') }}" method="post">{{ csrf() }}
+          <input name="title" aria-label="Task title" placeholder="Add a task" required maxlength="240"><button>Add</button>
+        </form>
+        {% for task in tasks %}
+        <form class="task item" action="{{ url_for('toggle_task', task_id=task.id) }}" method="post">{{ csrf() }}
+          <span class="{{ 'done' if task.done }}">{{ task.title }}</span>
+          <button class="quiet">{{ "Reopen" if task.done else "Done" }}</button>
+        </form>
+        {% endfor %}
+        {% if suggestions | length > 1 %}<h3 class="suggestion-title">More from your inbox</h3>{% endif %}
+        {% for priority, label, mail in suggestions[1:] %}
+        <form class="task item" action="{{ url_for('add_task') }}" method="post">{{ csrf() }}
+          <input type="hidden" name="mail_id" value="{{ mail.id }}"><input type="hidden" name="title" value="{{ label }} · {{ mail.subject }}">
+          <span>{{ label }}<small>{{ mail.subject }}</small></span><button class="quiet">Add</button>
+        </form>
+        {% endfor %}
+      </section>
+      <section id="calendar" class="panel">
+        <div class="section-head"><h2>Calendar</h2>{% if connected %}<a href="https://calendar.google.com/">Open Google Calendar ↗</a>{% endif %}</div>
+        {% if connected %}<p class="eyebrow">Next 7 days</p>{% endif %}
+        {% for event in events %}
+        <article class="item"><p class="eyebrow">{{ event.when }}</p><h3>{{ event.title }}</h3></article>
+        {% else %}<p class="empty">{{ "No upcoming events in this view." if connected else "Connect Google to see upcoming events." }}</p>{% endfor %}
+      </section>
+    </div>
+  </div>
+  <section id="drafts" class="panel">
+    <div class="section-head"><h2>Reply drafts</h2></div>
+    {% for draft, detail in drafts %}
+      {% if draft.status != 'discarded' %}
+      <article id="{{ draft.id }}" class="item">
+        <p class="eyebrow">{{ "Awaiting approval" if draft.status == "pending" else draft.status }}</p>
+        <h3>{{ detail.subject }}</h3><p>To {{ detail.to }}</p>
+        {% if draft.status == "pending" %}
+        <form method="post" action="{{ url_for('act_on_draft', draft_id=draft.id) }}">{{ csrf() }}
+          <label for="body-{{ draft.id }}">Reply</label>
+          <textarea id="body-{{ draft.id }}" name="body" rows="6" maxlength="12000" required>{{ draft.body }}</textarea>
+          <div class="actions">
+            <button class="quiet" name="action" value="save">Save draft</button>
+            <button class="quiet" name="action" value="discard" formnovalidate>Discard</button>
+            <button name="action" value="send">Approve &amp; send</button>
+          </div>
+        </form>
+        {% else %}<p class="sent-body">{{ draft.body }}</p>{% endif %}
+      </article>
+      {% endif %}
+    {% else %}<p class="empty">Generate a reply from the inbox to review it here.</p>{% endfor %}
+  </section>
+</main>
+</body>
+</html>
