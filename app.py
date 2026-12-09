@@ -78,7 +78,7 @@ def protect_forms():
 def protect_responses(response):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; form-action 'self' https://accounts.google.com; base-uri 'none'"
     response.headers["X-Content-Type-Options"] = "nosniff"
     return response
 
